@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>建筑施工黑盒 SLAM 外部质检与建图优化 Demo</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Microsoft YaHei", "PingFang SC", sans-serif; background: #f8f9fa; color: #1f2933; line-height: 1.5; }
+  header { background: #ffffff; border-bottom: 1px solid #d9e2ec; padding: 14px 24px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+  header h1 { font-size: 18px; font-weight: 700; color: #102a43; }
+  header p { font-size: 13px; color: #627d98; margin-top: 2px; }
+  .tabs { display: flex; gap: 8px; flex-wrap: wrap; }
+  .tab-btn { border: 1px solid #bcccdc; background: #fff; color: #334e68; padding: 7px 14px; border-radius: 6px; cursor: pointer; font-size: 13px; font-weight: 600; }
+  .tab-btn.active { background: #102a43; color: #fff; border-color: #102a43; }
+  main { max-width: 1380px; margin: 16px auto; padding: 0 16px 32px; }
+  .panel { display: none; }
+  .panel.active { display: block; }
+  .controls { background: #fff; border: 1px solid #d9e2ec; border-radius: 8px; padding: 12px 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 12px; }
+  select { padding: 7px 10px; border: 1px solid #bcccdc; border-radius: 6px; font-size: 13px; min-width: 310px; background: #fff; color: #102a43; font-weight: 600; }
+  .mode-group { display: inline-flex; border: 1px solid #102a43; border-radius: 6px; overflow: hidden; }
+  .mode-btn { border: none; padding: 7px 14px; font-size: 13px; font-weight: 600; cursor: pointer; background: #fff; color: #102a43; }
+  .mode-btn.active-raw { background: #b91c1c; color: #fff; }
+  .mode-btn.active-opt { background: #0f6a80; color: #fff; }
+  .chk-label { font-size: 13px; color: #334e68; display: flex; align-items: center; gap: 6px; cursor: pointer; }
+  .kpi-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin-bottom: 12px; }
+  .kpi { background: #fff; border: 1px solid #d9e2ec; border-radius: 8px; padding: 10px 14px; }
+  .kpi .k-lbl { font-size: 12px; color: #627d98; }
+  .kpi .k-val { font-size: 18px; font-weight: 700; color: #102a43; margin-top: 2px; }
+  .kpi .k-sub { font-size: 12px; color: #486581; }
+  #plot3d-wrap { background: #fff; border: 1px solid #d9e2ec; border-radius: 8px; padding: 8px; position: relative; }
+  #plot3d { width: 100%; height: 640px; }
+  #loading { position: absolute; inset: 0; background: rgba(255,255,255,0.92); display: flex; align-items: center; justify-content: center; font-size: 15px; font-weight: 600; color: #102a43; z-index: 10; border-radius: 8px; }
+  .hint { font-size: 12px; color: #627d98; margin-top: 8px; text-align: center; }
+  .fig-card { background: #fff; border: 1px solid #d9e2ec; border-radius: 8px; padding: 12px; margin-bottom: 16px; }
+  .fig-card img { width: 100%; height: auto; display: block; cursor: zoom-in; border-radius: 4px; }
+  .fig-cap { font-size: 13px; color: #334e68; text-align: center; margin-top: 8px; font-weight: 600; }
+  table { width: 100%; border-collapse: collapse; background: #fff; border-top: 2px solid #102a43; border-bottom: 2px solid #102a43; font-size: 13px; }
+  th, td { padding: 10px 12px; text-align: left; border-bottom: 1px solid #e4ebf1; vertical-align: top; }
+  th { font-weight: 700; color: #102a43; border-bottom: 1.5px solid #102a43; background: #f8fafc; }
+  .muted { font-size: 11.5px; color: #627d98; }
+  .modal { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.86); z-index: 100; align-items: center; justify-content: center; flex-direction: column; padding: 20px; }
+  .modal.open { display: flex; }
+  .modal img { max-width: 96vw; max-height: 86vh; object-fit: contain; background: #fff; border-radius: 4px; }
+  .modal p { color: #fff; margin-top: 10px; font-size: 13px; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>建筑施工黑盒 SLAM 外部质检与建图优化在线 Demo</h1>
+    <p>数据来源：Hilti 2022–2023 真实活跃施工现场（Exp05 / Exp06 / Site 2 机器人） · 零修改 SLAM 源码 · 无需 GPU 单核 CPU 实时</p>
+  </div>
+  <div class="tabs">
+    <button class="tab-btn active" onclick="switchTab('tab3d', this)">① 交互式 3D 工地点云</button>
+    <button class="tab-btn" onclick="switchTab('tabFigs', this)">② 建图缺陷与优化对比大图</button>
+    <button class="tab-btn" onclick="switchTab('tabTable', this)">③ 6 套 SLAM 实测总表</button>
+  </div>
+</header>
+
+<main>
+  <!-- TAB 1: Interactive 3D -->
+  <section id="tab3d" class="panel active">
+    <div class="controls">
+      <label style="font-size:13px;font-weight:600;color:#334e68;">选择工地与算法：</label>
+      <select id="caseSelect" onchange="renderCurrent()">
+        <option value="exp05_kiss">Exp05 活跃工地 · KISS-ICP 1.3（W11 67.8°偏航撕裂修复）</option>
+<option value="exp05_dlio">Exp05 活跃工地 · DLIO 2023（仅扣2窗：91.7%→32.5%）</option>
+<option value="exp05_mad">Exp05 活跃工地 · MAD-ICP 2024（大转角漂移修复）</option>
+<option value="exp06_genz">Exp06 极难工地 · GenZ-ICP 2025（6.93m 崩坏挽救：58.8%→12.9%）</option>
+<option value="exp06_kiss">Exp06 极难工地 · KISS-ICP 1.3（73.0%→15.9%）</option>
+<option value="exp06_mad">Exp06 极难工地 · MAD-ICP 2024（89.4%→15.7%）</option>
+<option value="exp05_pointlio">Exp05 活跃工地 · Point-LIO 港大创新（2.0 cm 高精度对照）</option>
+      </select>
+      <div class="mode-group">
+        <button id="btnRaw" class="mode-btn active-raw" onclick="setMode('raw')">原始黑盒建图（优化前）</button>
+        <button id="btnOpt" class="mode-btn" onclick="setMode('opt')">+ 本论文架构（优化后）</button>
+      </div>
+      <label class="chk-label"><input type="checkbox" id="chkGt" checked onchange="renderCurrent()"> 显示 10Hz 真值参考工地点云（灰底）</label>
+    </div>
+
+    <div class="kpi-row" id="kpiRow"></div>
+
+    <div id="plot3d-wrap">
+      <div id="loading">正在加载真实活跃施工现场 3D 点云数据...</div>
+      <div id="plot3d"></div>
+    </div>
+    <div class="hint">操作提示：鼠标左键拖动 360° 旋转 · 滚轮缩放细看立柱与墙面重影变化 · 右键平移 · 点击上方红/蓝按钮一键切换“优化前 vs 优化后”（视角自动保持不变）</div>
+  </section>
+
+  <!-- TAB 2: High-Res Figures -->
+  <section id="tabFigs" class="panel">
+    <div class="fig-card">
+          <img src="./images/fig1.jpg" alt="图 1：Exp05 活跃施工现场内景实拍、真值柱墙参考及 5 套开源 SLAM 原始建图缺陷标注" onclick="openModal(this.src, '图 1：Exp05 活跃施工现场内景实拍、真值柱墙参考及 5 套开源 SLAM 原始建图缺陷标注')"/>
+          <div class="fig-cap">图 1：Exp05 活跃施工现场内景实拍、真值柱墙参考及 5 套开源 SLAM 原始建图缺陷标注（点击图片可放大全屏查看）</div>
+        </div>
+<div class="fig-card">
+          <img src="./images/fig2.jpg" alt="图 2：Exp05 工地 KISS-ICP 与 DLIO 叠加本框架优化前后对比及 10m×10m 柱墙剖面特写" onclick="openModal(this.src, '图 2：Exp05 工地 KISS-ICP 与 DLIO 叠加本框架优化前后对比及 10m×10m 柱墙剖面特写')"/>
+          <div class="fig-cap">图 2：Exp05 工地 KISS-ICP 与 DLIO 叠加本框架优化前后对比及 10m×10m 柱墙剖面特写（点击图片可放大全屏查看）</div>
+        </div>
+<div class="fig-card">
+          <img src="./images/fig3.jpg" alt="图 3：极难工地 Exp06 上 GenZ-ICP (2025) 崩坏挽救对比、6 套算法三维误差及施工机器人 R1 急停结果" onclick="openModal(this.src, '图 3：极难工地 Exp06 上 GenZ-ICP (2025) 崩坏挽救对比、6 套算法三维误差及施工机器人 R1 急停结果')"/>
+          <div class="fig-cap">图 3：极难工地 Exp06 上 GenZ-ICP (2025) 崩坏挽救对比、6 套算法三维误差及施工机器人 R1 急停结果（点击图片可放大全屏查看）</div>
+        </div>
+<div class="fig-card">
+          <img src="./images/fig4.jpg" alt="图 4：全部 6 套 SLAM（含 4 套 Hilti 创新算法）叠加本论文纯 CPU QA 架构综合量化总看板" onclick="openModal(this.src, '图 4：全部 6 套 SLAM（含 4 套 Hilti 创新算法）叠加本论文纯 CPU QA 架构综合量化总看板')"/>
+          <div class="fig-cap">图 4：全部 6 套 SLAM（含 4 套 Hilti 创新算法）叠加本论文纯 CPU QA 架构综合量化总看板（点击图片可放大全屏查看）</div>
+        </div>
+  </section>
+
+  <!-- TAB 3: Quantitative Table -->
+  <section id="tabTable" class="panel">
+    <div style="background:#fff;border:1px solid #d9e2ec;border-radius:8px;padding:16px;overflow-x:auto;">
+      <h2 style="font-size:15px;margin-bottom:10px;color:#102a43;">Hilti 挑战赛 4 套创新开源 SLAM + 2 套基线叠加本论文纯 CPU QA 架构实测汇总</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>黑盒 SLAM 算法</th>
+            <th>Exp05 活跃工地 3D 墙面<br>(&gt;10cm: 裸跑 → 本框架)</th>
+            <th>Exp06 极难工地 3D 墙面<br>(&gt;10cm: 裸跑 → 本框架)</th>
+            <th>Exp05+18 跨趟池化 L10<br>(裸跑 → 池化 DH-K)</th>
+            <th>Exp05+16 跨趟池化 L10<br>(裸跑 → 池化 DH-K)</th>
+            <th>700 kg 施工机器人 R1<br>(APE / 在线急停)</th>
+            <th>纯 CPU 外挂审计耗时</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td><b>KISS-ICP</b><br><span class='muted'>经典基线</span></td><td>43.0% → <b>30.7%</b><br><span class='muted'>中位 8.17→5.91 cm</span></td><td>73.0% → <b>15.9%</b><br><span class='muted'>中位 24.85→3.71 cm</span></td><td>42.96 → <b>18.64 cm</b></td><td>89.39 → <b>35.24 cm</b></td><td>20.07 m / 急停 60s</td><td>6.39 s / 10s<br><span class='muted'>(独占单核 2.5–3.7s)</span></td></tr><tr><td><b>MAD-ICP</b><br><span class='muted'>Hilti 创新算法</span></td><td>75.5% → <b>56.8%</b><br><span class='muted'>中位 50.58→15.45 cm</span></td><td>89.4% → <b>15.7%</b><br><span class='muted'>中位 82.13→3.89 cm</span></td><td>Exp18 崩溃 (门控M拦截)</td><td>82.9 → <b>20.57 cm</b></td><td>23.16 m / 急停 150s</td><td>6.23 s / 10s<br><span class='muted'>(独占单核 2.5–3.7s)</span></td></tr><tr><td><b>GenZ-ICP</b><br><span class='muted'>Hilti 创新算法</span></td><td>17.9% → <b>18.5%</b><br><span class='muted'>中位 4.64→4.87 cm</span></td><td>58.8% → <b>12.9%</b><br><span class='muted'>中位 15.73→3.67 cm</span></td><td>16.98 → <b>1.18 cm</b></td><td>419.14 → <b>0.0 cm</b></td><td>0.39 m / 零误停</td><td>6.00 s / 10s<br><span class='muted'>(独占单核 2.5–3.7s)</span></td></tr><tr><td><b>DLIO</b><br><span class='muted'>Hilti 创新算法</span></td><td>91.7% → <b>32.5%</b><br><span class='muted'>中位 70.1→6.35 cm</span></td><td>86.8% → <b>15.9%</b><br><span class='muted'>中位 45.12→3.98 cm</span></td><td>61.0 → <b>0.0 cm</b></td><td>128.82 → <b>0.0 cm</b></td><td>0.36 m / 零误停</td><td>5.86 s / 10s<br><span class='muted'>(独占单核 2.5–3.7s)</span></td></tr><tr><td><b>FAST-LIO2</b><br><span class='muted'>经典基线</span></td><td>14.8% → <b>11.0%</b><br><span class='muted'>中位 4.4→3.61 cm</span></td><td>12.9% → <b>12.2%</b><br><span class='muted'>中位 3.65→3.43 cm</span></td><td>4.82 → <b>0.0 cm</b></td><td>1224.2 m → <b>0.0 cm</b></td><td>0.32 m / 零误停</td><td>6.04 s / 10s<br><span class='muted'>(独占单核 2.5–3.7s)</span></td></tr><tr><td><b>Point-LIO</b><br><span class='muted'>Hilti 创新算法</span></td><td>13.4% → <b>11.1%</b><br><span class='muted'>中位 3.82→3.55 cm</span></td><td>11.5% → <b>12.0%</b><br><span class='muted'>中位 3.26→3.42 cm</span></td><td>0.54 → <b>0.17 cm</b></td><td>6.46 → <b>1.82 cm</b></td><td>0.39 m / 零误停</td><td>5.92 s / 10s<br><span class='muted'>(独占单核 2.5–3.7s)</span></td></tr>
+        </tbody>
+      </table>
+      <p class="muted" style="margin-top:10px;">注：全部 6 套算法均以不可修改的冻结黑盒运行；外部审计参数严格仅在 Dev（Exp04+06）上冻结，零数据泄漏；颜色标尺统一为点云到当天 10 Hz 真值参考工地表面距离（0–50 cm）。</p>
+    </div>
+  </section>
+</main>
+
+<div id="imgModal" class="modal" onclick="this.classList.remove('open')">
+  <img id="modalImg" src="" alt="" />
+  <p id="modalCap"></p>
+</div>
+
+<script src="./plotly.min.js"></script>
+<script>
+let MANIFEST = null;
+const GT_CACHE = {};
+const CASE_CACHE = {};
+let MODE = 'raw';
+let LAST_CAMERA = { eye: { x: 1.15, y: -1.35, z: 1.10 } };
+
+function switchTab(id, btn) {
+  document.querySelectorAll('.panel').forEach(el => el.classList.remove('active'));
+  document.querySelectorAll('.tab-btn').forEach(el => el.classList.remove('active'));
+  document.getElementById(id).classList.add('active');
+  btn.classList.add('active');
+  if (id === 'tab3d' && MANIFEST) { Plotly.Plots.resize('plot3d'); }
+}
+
+function openModal(src, cap) {
+  document.getElementById('modalImg').src = src;
+  document.getElementById('modalCap').textContent = cap + '（点击任意空白处关闭）';
+  document.getElementById('imgModal').classList.add('open');
+}
+
+function setMode(m) {
+  MODE = m;
+  document.getElementById('btnRaw').className = 'mode-btn' + (m === 'raw' ? ' active-raw' : '');
+  document.getElementById('btnOpt').className = 'mode-btn' + (m === 'opt' ? ' active-opt' : '');
+  renderCurrent();
+}
+
+function updateKPIs(c) {
+  const cur = MODE === 'raw' ? c.raw_metrics : c.opt_metrics;
+  const drop = (c.raw_metrics.pct_gt_10cm - c.opt_metrics.pct_gt_10cm).toFixed(1);
+  const badgeColor = MODE === 'raw' ? '#b91c1c' : '#0f6a80';
+  const modeText = MODE === 'raw' ? '原始裸跑（无 QA）' : '叠加本论文纯 CPU 架构';
+  document.getElementById('kpiRow').innerHTML = `
+    <div class="kpi"><div class="k-lbl">当前视图状态</div><div class="k-val" style="color:${badgeColor}">${modeText}</div><div class="k-sub">${c.algo} @ ${c.seq.toUpperCase()}</div></div>
+    <div class="kpi"><div class="k-lbl">&gt;10 cm 高误差墙面占比</div><div class="k-val">${cur.pct_gt_10cm.toFixed(1)}%</div><div class="k-sub">原始 ${c.raw_metrics.pct_gt_10cm.toFixed(1)}% → 优化后 ${c.opt_metrics.pct_gt_10cm.toFixed(1)}% (降幅 ${drop} pp)</div></div>
+    <div class="kpi"><div class="k-lbl">点云表面中位误差 / P95</div><div class="k-val">${cur.median_cm.toFixed(1)} cm</div><div class="k-sub">P95 = ${cur.p95_cm.toFixed(0)} cm（原始中位 ${c.raw_metrics.median_cm.toFixed(1)} cm）</div></div>
+    <div class="kpi"><div class="k-lbl">外部审计拦截 / 单核耗时</div><div class="k-val">${c.n_held} / ${c.n_total} 窗</div><div class="k-sub">6路并发 ${c.cpu_s.toFixed(2)}s（独占单核 2.5–3.7s, 零GPU）</div></div>
+  `;
+}
+
+async function ensureLoaded(cid) {
+  const meta = MANIFEST[cid];
+  const tasks = [];
+  if (!GT_CACHE[meta.seq]) {
+    tasks.push(fetch(`./data/gt_${meta.seq}.json`).then(r => r.json()).then(d => { GT_CACHE[meta.seq] = d; }));
+  }
+  if (!CASE_CACHE[cid]) {
+    tasks.push(fetch(`./data/${cid}.json`).then(r => r.json()).then(d => { CASE_CACHE[cid] = d; }));
+  }
+  if (tasks.length > 0) {
+    const ld = document.getElementById('loading');
+    ld.textContent = `正在按需加载 ${meta.algo} @ ${meta.seq.toUpperCase()} 工地 3D 点云...`;
+    ld.style.display = 'flex';
+    await Promise.all(tasks);
+    ld.style.display = 'none';
+  }
+  return CASE_CACHE[cid];
+}
+
+async function renderCurrent() {
+  if (!MANIFEST) return;
+  const plotDiv = document.getElementById('plot3d');
+  if (plotDiv._fullLayout && plotDiv._fullLayout.scene && plotDiv._fullLayout.scene.camera) {
+    LAST_CAMERA = plotDiv._fullLayout.scene.camera;
+  }
+  const cid = document.getElementById('caseSelect').value;
+  updateKPIs(MANIFEST[cid]);
+  const c = await ensureLoaded(cid);
+  if (document.getElementById('caseSelect').value !== cid) return;
+
+  const traces = [];
+  if (document.getElementById('chkGt').checked) {
+    const g = GT_CACHE[c.seq];
+    traces.push({
+      type: 'scatter3d', mode: 'markers', name: '10Hz 真值参考工地',
+      x: g.x, y: g.y, z: g.z,
+      marker: { size: 1.5, color: 'rgba(110,125,135,0.38)' },
+      hoverinfo: 'skip'
+    });
+  }
+  const cld = MODE === 'raw' ? c.raw : c.opt;
+  traces.push({
+    type: 'scatter3d', mode: 'markers',
+    name: MODE === 'raw' ? `${c.algo} 原始建图` : `${c.algo} + 本框架优化后`,
+    x: cld.x, y: cld.y, z: cld.z,
+    marker: {
+      size: 2.1,
+      color: cld.e,
+      colorscale: [[0.0, '#0A5D7A'], [0.15, '#24A3B5'], [0.35, '#F2C14E'], [0.65, '#E06D3B'], [1.0, '#A31621']],
+      cmin: 0, cmax: 50,
+      colorbar: { title: '误差 (cm)', thickness: 14, len: 0.65 },
+      opacity: 0.90
+    },
+    hovertemplate: '误差: %{marker.color:.1f} cm<extra></extra>'
+  });
+
+  const layout = {
+    margin: { l: 0, r: 0, t: 8, b: 0 },
+    scene: {
+      xaxis: { title: 'X (m)' },
+      yaxis: { title: 'Y (m)' },
+      zaxis: { title: 'Z (m)' },
+      aspectmode: 'data',
+      bgcolor: '#fafbfc',
+      camera: LAST_CAMERA
+    },
+    legend: { x: 0.01, y: 0.98, bgcolor: 'rgba(255,255,255,0.85)' }
+  };
+  Plotly.react('plot3d', traces, layout, { responsive: true, displaylogo: false });
+}
+
+fetch('./data/manifest.json')
+  .then(r => r.json())
+  .then(m => {
+    MANIFEST = m;
+    renderCurrent();
+  })
+  .catch(err => {
+    document.getElementById('loading').textContent = '点云数据加载失败：' + err;
+  });
+</script>
+</body>
+</html>
